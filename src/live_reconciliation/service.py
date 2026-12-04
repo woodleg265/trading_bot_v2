@@ -49,6 +49,8 @@ class LiveReconciliationService:
     def run(self, *, since: datetime) -> ReconciliationResult:
         if since.tzinfo is None or since.utcoffset() is None:
             raise ValueError("since must be timezone-aware")
+        if since.utcoffset() != timezone.utc.utcoffset(since):
+            raise ValueError("since must use UTC")
 
         now = self._control_store.now()
         run = ReconciliationRun(
