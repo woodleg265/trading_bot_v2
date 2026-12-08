@@ -320,3 +320,73 @@ def test_decision_persistence_failure_fails_closed_without_routing(
         service.submit_intent(intent)
 
     route.submit_intent.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("symbol_allowlist", "max_open_orders", "expected_message"),
+    [
+        (frozenset(), 1, "symbol_allowlist cannot be empty"),
+        (frozenset({"BTC/USD", ""}), 1, "non-empty strings"),
+        (frozenset({" BTC/USD"}), 1, "surrounding whitespace"),
+        (frozenset({"BTC/USD"}), -1, "non-negative integer"),
+        (frozenset({"BTC/USD"}), True, "non-negative integer"),
+        (frozenset({"BTC/USD"}), 1.0, "non-negative integer"),
+    ],
+)
+def test_deployment_policy_rejects_invalid_configuration(
+    symbol_allowlist: object,
+    max_open_orders: object,
+    expected_message: str,
+) -> None:
+    with pytest.raises(ValueError, match=expected_message):
+        DeploymentPolicy(
+            stage=DeploymentStage.CANARY,
+            symbol_allowlist=symbol_allowlist,  # type: ignore[arg-type]
+            max_open_orders=max_open_orders,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize(
+    ("decision_id", "intent_id", "reason", "expected_message"),
+    [
+        ("", "intent-1", "approved", "decision_id cannot be empty"),
+        ("decision-1", "", "approved", "intent_id cannot be empty"),
+        ("decision-1", "intent-1", "", "reason cannot be empty"),
+    ],
+)
+def test_deployment_decision_rejects_empty_audit_fields(
+    decision_id: str,
+    intent_id: str,
+    reason: str,
+    expected_message: str,
+) -> None:
+    with pytest.raises(ValueError, match=expected_message):
+        DeploymentDecision(
+            decision_id=decision_id,
+            intent_id=intent_id,
+            stage=DeploymentStage.CANARY,
+            approved=True,
+            reason=reason,
+            decided_at=datetime.now(timezone.utc),
+        )
+
+
+def test_deployment_decision_rejects_non_utc_timestamp() -> None:
+    with pytest.raises(ValueError, match="decided_at"):
+        DeploymentDecision(
+            decision_id="decision-1",
+            intent_id="intent-1",
+            stage=DeploymentStage.CANARY,
+            approved=True,
+            reason="approved",
+            decided_at=datetime.now(),
+        )
+
+
+def test_deployment_state_rejects_empty_operator_note() -> None:
+    with pytest.raises(ValueError, match="operator_note cannot be empty"):
+        DeploymentState(
+            stage=DeploymentStage.CANARY,
+            updated_at=datetime.now(timezone.utc),
+            operator_note="   ",
+        )
