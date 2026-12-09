@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from src.application.preflight import PreflightApplication, PreflightReadinessReport
+from src.application.runtime_configuration import RuntimeConfiguration
 from src.infrastructure.sqlite_store import SQLiteStore
 
 
@@ -56,3 +58,22 @@ def build_service_container(database_path: str | Path) -> ServiceContainer:
         store=store,
         report=ServiceConstructionReport(preflight=preflight),
     )
+
+
+def build_service_container_from_configuration(
+    configuration: RuntimeConfiguration,
+) -> ServiceContainer:
+    """
+    Build the offline-only container from already validated local configuration.
+    """
+    return build_service_container(configuration.database_path)
+
+
+def build_service_container_from_environment(
+    environ: Mapping[str, str] | None = None,
+) -> ServiceContainer:
+    """
+    Validate local environment configuration before opening SQLite or preflight.
+    """
+    configuration = RuntimeConfiguration.from_environment(environ)
+    return build_service_container_from_configuration(configuration)

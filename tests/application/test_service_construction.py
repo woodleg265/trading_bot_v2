@@ -85,3 +85,46 @@ def test_container_report_cannot_claim_network_execution_capability(tmp_path) ->
     assert container.report.network_execution_capable is False
     assert container.report.live_services_constructed is False
     assert container.report.gateway_constructed is False
+
+
+def test_environment_builder_constructs_only_after_configuration_validation(
+    tmp_path,
+) -> None:
+    from src.application.service_construction import (
+        build_service_container_from_environment,
+    )
+
+    database_path = tmp_path / "configured.sqlite"
+
+    container = build_service_container_from_environment(
+        {"TRADING_BOT_DATABASE_PATH": str(database_path)}
+    )
+
+    assert container.report.network_execution_capable is False
+    assert container.report.live_services_constructed is False
+    assert container.report.gateway_constructed is False
+
+
+def test_invalid_environment_fails_before_container_builder_is_called(
+    monkeypatch,
+) -> None:
+    import src.application.service_construction as service_construction
+    from src.application.runtime_configuration import RuntimeConfigurationError
+
+    invoked = False
+
+    def forbidden_container_builder(_database_path):
+        nonlocal invoked
+        invoked = True
+        raise AssertionError("Container construction must not be reached.")
+
+    monkeypatch.setattr(
+        service_construction,
+        "build_service_container",
+        forbidden_container_builder,
+    )
+
+    with pytest.raises(RuntimeConfigurationError):
+        service_construction.build_service_container_from_environment({})
+
+    assert invoked is False
