@@ -138,20 +138,6 @@ def test_successful_acknowledgement_persists_order_and_report(
     assert result.report.exchange_order_id == "exchange-order-001"
 
 
-def test_submission_request_preserves_intent_identity(
-    intent: StrategyIntentEvent,
-) -> None:
-    store = InMemoryExecutionStore()
-    gateway = RecordingGateway()
-    service = LiveExecutionService(gateway=gateway, store=store)
-
-    result = service.submit_intent(intent)
-
-    assert gateway.requests[0].intent_id == intent.intent_id
-    assert result.exchange_order is not None
-    assert result.exchange_order.intent_id == intent.intent_id
-
-
 
 def test_submission_request_preserves_intent_identity(
     intent: StrategyIntentEvent,
