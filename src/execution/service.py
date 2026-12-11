@@ -60,6 +60,7 @@ class LiveExecutionService:
 
         request = OrderSubmissionRequest(
             idempotency_key=key,
+            intent_id=intent.intent_id,
             symbol=intent.symbol,
             side=intent.side,
             quantity=intent.quantity,

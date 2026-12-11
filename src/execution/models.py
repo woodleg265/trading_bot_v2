@@ -84,12 +84,14 @@ class OrderSubmissionRequest:
     """The gateway-safe request derived from a strategy intent."""
 
     idempotency_key: str
+    intent_id: str
     symbol: str
     side: ExecutionSide
     quantity: Decimal
 
     def __post_init__(self) -> None:
         _require_non_empty(self.idempotency_key, "idempotency_key")
+        _require_non_empty(self.intent_id, "intent_id")
         _require_non_empty(self.symbol, "symbol")
         _require_positive_decimal(self.quantity, "quantity")
 

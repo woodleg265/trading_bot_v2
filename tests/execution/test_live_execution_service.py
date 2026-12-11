@@ -63,7 +63,7 @@ class RecordingGateway:
             raise self.raise_on_submit
         return ExchangeOrderRecord(
             idempotency_key=request.idempotency_key,
-            intent_id="intent-001",
+            intent_id=request.intent_id,
             exchange_order_id="exchange-order-001",
             accepted_at=NOW,
         )
@@ -136,6 +136,35 @@ def test_successful_acknowledgement_persists_order_and_report(
     assert store.orders[result.idempotency_key] == result.exchange_order
     assert result.report.status is ExecutionStatus.ACCEPTED
     assert result.report.exchange_order_id == "exchange-order-001"
+
+
+def test_submission_request_preserves_intent_identity(
+    intent: StrategyIntentEvent,
+) -> None:
+    store = InMemoryExecutionStore()
+    gateway = RecordingGateway()
+    service = LiveExecutionService(gateway=gateway, store=store)
+
+    result = service.submit_intent(intent)
+
+    assert gateway.requests[0].intent_id == intent.intent_id
+    assert result.exchange_order is not None
+    assert result.exchange_order.intent_id == intent.intent_id
+
+
+
+def test_submission_request_preserves_intent_identity(
+    intent: StrategyIntentEvent,
+) -> None:
+    store = InMemoryExecutionStore()
+    gateway = RecordingGateway()
+    service = LiveExecutionService(gateway=gateway, store=store)
+
+    result = service.submit_intent(intent)
+
+    assert gateway.requests[0].intent_id == intent.intent_id
+    assert result.exchange_order is not None
+    assert result.exchange_order.intent_id == intent.intent_id
 
 
 def test_ambiguous_gateway_failure_requires_reconciliation(
