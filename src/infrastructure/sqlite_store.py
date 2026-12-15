@@ -6,6 +6,10 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
+from src.paper_trading.journal_models import (
+    PaperFillJournalEntry,
+    PaperOrderJournalEntry,
+)
 from src.execution.models import (
     ExchangeOrderRecord,
     ExecutionReport,
@@ -204,8 +208,37 @@ class SQLiteStore:
 
                 CREATE INDEX IF NOT EXISTS trading_store_deployment_decisions_intent_idx
                 ON trading_store_deployment_decisions (intent_id, decided_at);
-                """
-            )
+
+		                CREATE TABLE IF NOT EXISTS paper_orders (
+                    exchange_order_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT NOT NULL UNIQUE,
+                    intent_id TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    side TEXT NOT NULL,
+                    requested_quantity TEXT NOT NULL,
+                    accepted_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS paper_fills (
+                    fill_id TEXT PRIMARY KEY,
+                    exchange_order_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    side TEXT NOT NULL,
+                    quantity TEXT NOT NULL,
+                    price TEXT NOT NULL,
+                    fee TEXT NOT NULL,
+                    filled_at TEXT NOT NULL,
+                    FOREIGN KEY(exchange_order_id)
+                        REFERENCES paper_orders(exchange_order_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_paper_fills_exchange_order_id
+                ON paper_fills(exchange_order_id);
+
+                CREATE INDEX IF NOT EXISTS idx_paper_fills_filled_at
+                ON paper_fills(filled_at, fill_id);
+            """)
 
             connection.execute(
                 """
@@ -866,3 +899,210 @@ class SQLiteStore:
             exchange_order_id=row["exchange_order_id"],
         )
 
+
+    def persist_paper_order(self, entry: PaperOrderJournalEntry) -> None:
+        with self._connection() as conn:
+            existing = conn.execute(
+                """
+                SELECT
+                    idempotency_key,
+                    intent_id,
+                    exchange_order_id,
+                    symbol,
+                    side,
+                    requested_quantity,
+                    accepted_at
+                FROM paper_orders
+                WHERE exchange_order_id = ?
+                   OR idempotency_key = ?
+                """,
+                (entry.exchange_order_id, entry.idempotency_key),
+            ).fetchone()
+
+            if existing is not None:
+                persisted = PaperOrderJournalEntry(
+                    idempotency_key=existing["idempotency_key"],
+                    intent_id=existing["intent_id"],
+                    exchange_order_id=existing["exchange_order_id"],
+                    symbol=existing["symbol"],
+                    side=existing["side"],
+                    requested_quantity=Decimal(existing["requested_quantity"]),
+                    accepted_at=datetime.fromisoformat(existing["accepted_at"]),
+                )
+
+                if persisted != entry:
+                    raise ValueError(
+                        "Paper order identity already exists with different data."
+                    )
+
+                return
+
+            conn.execute(
+                """
+                INSERT INTO paper_orders (
+                    exchange_order_id,
+                    idempotency_key,
+                    intent_id,
+                    symbol,
+                    side,
+                    requested_quantity,
+                    accepted_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    entry.exchange_order_id,
+                    entry.idempotency_key,
+                    entry.intent_id,
+                    entry.symbol,
+                    entry.side,
+                    str(entry.requested_quantity),
+                    entry.accepted_at.isoformat(),
+                ),
+            )
+
+    def persist_paper_fill(self, entry: PaperFillJournalEntry) -> None:
+        with self._connection() as conn:
+            order = conn.execute(
+                """
+                SELECT exchange_order_id
+                FROM paper_orders
+                WHERE exchange_order_id = ?
+                """,
+                (entry.exchange_order_id,),
+            ).fetchone()
+
+            if order is None:
+                raise ValueError(
+                    "Cannot persist a paper fill for an unknown paper order."
+                )
+
+            existing = conn.execute(
+                """
+                SELECT
+                    fill_id,
+                    exchange_order_id,
+                    intent_id,
+                    symbol,
+                    side,
+                    quantity,
+                    price,
+                    fee,
+                    filled_at
+                FROM paper_fills
+                WHERE fill_id = ?
+                """,
+                (entry.fill_id,),
+            ).fetchone()
+
+            if existing is not None:
+                persisted = PaperFillJournalEntry(
+                    fill_id=existing["fill_id"],
+                    exchange_order_id=existing["exchange_order_id"],
+                    intent_id=existing["intent_id"],
+                    symbol=existing["symbol"],
+                    side=existing["side"],
+                    quantity=Decimal(existing["quantity"]),
+                    price=Decimal(existing["price"]),
+                    fee=Decimal(existing["fee"]),
+                    filled_at=datetime.fromisoformat(existing["filled_at"]),
+                )
+
+                if persisted != entry:
+                    raise ValueError(
+                        "Paper fill identity already exists with different data."
+                    )
+
+                return
+
+            conn.execute(
+                """
+                INSERT INTO paper_fills (
+                    fill_id,
+                    exchange_order_id,
+                    intent_id,
+                    symbol,
+                    side,
+                    quantity,
+                    price,
+                    fee,
+                    filled_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    entry.fill_id,
+                    entry.exchange_order_id,
+                    entry.intent_id,
+                    entry.symbol,
+                    entry.side,
+                    str(entry.quantity),
+                    str(entry.price),
+                    str(entry.fee),
+                    entry.filled_at.isoformat(),
+                ),
+            )
+
+    def retrieve_paper_orders(self) -> tuple[PaperOrderJournalEntry, ...]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    idempotency_key,
+                    intent_id,
+                    exchange_order_id,
+                    symbol,
+                    side,
+                    requested_quantity,
+                    accepted_at
+                FROM paper_orders
+                ORDER BY accepted_at ASC, exchange_order_id ASC
+                """
+            ).fetchall()
+
+        return tuple(
+            PaperOrderJournalEntry(
+                idempotency_key=row["idempotency_key"],
+                intent_id=row["intent_id"],
+                exchange_order_id=row["exchange_order_id"],
+                symbol=row["symbol"],
+                side=row["side"],
+                requested_quantity=Decimal(row["requested_quantity"]),
+                accepted_at=datetime.fromisoformat(row["accepted_at"]),
+            )
+            for row in rows
+        )
+
+    def retrieve_paper_fills(self) -> tuple[PaperFillJournalEntry, ...]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    fill_id,
+                    exchange_order_id,
+                    intent_id,
+                    symbol,
+                    side,
+                    quantity,
+                    price,
+                    fee,
+                    filled_at
+                FROM paper_fills
+                ORDER BY filled_at ASC, fill_id ASC
+                """
+            ).fetchall()
+
+        return tuple(
+            PaperFillJournalEntry(
+                fill_id=row["fill_id"],
+                exchange_order_id=row["exchange_order_id"],
+                intent_id=row["intent_id"],
+                symbol=row["symbol"],
+                side=row["side"],
+                quantity=Decimal(row["quantity"]),
+                price=Decimal(row["price"]),
+                fee=Decimal(row["fee"]),
+                filled_at=datetime.fromisoformat(row["filled_at"]),
+            )
+            for row in rows
+        )
